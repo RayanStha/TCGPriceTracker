@@ -1,0 +1,640 @@
+{
+  "name": "Card Scout",
+  "nodes": [
+    {
+      "id": "schedule",
+      "name": "Schedule Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        400
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 8,20 * * *"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "readWatchlist",
+      "name": "Read Watchlist",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        220,
+        400
+      ],
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_YOUR_GOOGLE_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Watchlist",
+          "mode": "name"
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "REPLACE_GSHEET_CRED",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "id": "keepActive",
+      "name": "Keep Active",
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2.2,
+      "position": [
+        440,
+        400
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false,
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "active-true",
+              "leftValue": "={{ String($json.active).trim().toUpperCase() }}",
+              "rightValue": "TRUE",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "routeCategory",
+      "name": "Route by Category",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        660,
+        400
+      ],
+      "parameters": {
+        "mode": "rules",
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": false,
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "combinator": "and",
+                "conditions": [
+                  {
+                    "id": "is-pokemon",
+                    "leftValue": "={{ ($json.category || 'pokemon').toString().trim().toLowerCase() }}",
+                    "rightValue": "pokemon",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ]
+              },
+              "renameOutput": true,
+              "outputKey": "pokemon"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": false,
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "combinator": "and",
+                "conditions": [
+                  {
+                    "id": "is-sports",
+                    "leftValue": "={{ ($json.category || 'pokemon').toString().trim().toLowerCase() }}",
+                    "rightValue": "sports",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ]
+              },
+              "renameOutput": true,
+              "outputKey": "sports"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "none"
+        }
+      }
+    },
+    {
+      "id": "getPokemonPrice",
+      "name": "Get Pokemon Price",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        900,
+        240
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "https://www.pokemonpricetracker.com/api/v2/cards",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "search",
+              "value": "={{ [$json.card_name, $json.set, $json.card_number].filter(Boolean).join(' ') }}"
+            },
+            {
+              "name": "includeEbay",
+              "value": "true"
+            },
+            {
+              "name": "limit",
+              "value": "1"
+            }
+          ]
+        },
+        "options": {
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 1200
+            }
+          }
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_PPT_CRED",
+          "name": "PokemonPriceTracker API"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "normalizePokemon",
+      "name": "Normalize Pokemon",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1120,
+        240
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Card Scout — \"Normalize Pokemon\" Code node\n// Mode: Run Once for Each Item\n// Input ($json): PokemonPriceTracker /api/v2/cards response.\n// Watch row:     via $('Keep Active').item.json\n// Output: the SHARED shape that Compute Deal consumes (prices in DOLLARS).\n//\n// ⚠️ Verify field paths + that PPT prices are in dollars (test-ppt-api.mjs).\n\nconst w = $('Keep Active').item.json;\n\nconst card = ($json && $json.data && $json.data[0]) ? $json.data[0] : ($json || {});\nconst rawPrice   = Number(card && card.prices ? card.prices.market : NaN);\nconst psa10Price = Number(card && card.ebay && card.ebay.psa10 ? card.ebay.psa10.avg : NaN);\n\nreturn {\n  category: 'pokemon',\n  source: 'pokemonpricetracker',\n  card_name: w.card_name,\n  set: w.set,\n  card_number: w.card_number,\n  target_price: w.target_price,\n  graded_arb_multiple: w.graded_arb_multiple,\n  raw_price: Number.isFinite(rawPrice) ? rawPrice : null,\n  psa10_price: Number.isFinite(psa10Price) ? psa10Price : null,\n};\n"
+      }
+    },
+    {
+      "id": "searchSports",
+      "name": "Search Sports Card",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        900,
+        560
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "https://www.sportscardspro.com/api/products",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpQueryAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "q",
+              "value": "={{ [$json.card_name, $json.set, $json.card_number].filter(Boolean).join(' ') }}"
+            }
+          ]
+        },
+        "options": {
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 1500
+            }
+          }
+        }
+      },
+      "credentials": {
+        "httpQueryAuth": {
+          "id": "REPLACE_SCP_CRED",
+          "name": "SportsCardsPro API"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "pickSportsId",
+      "name": "Pick Sports ID",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1120,
+        560
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Card Scout — \"Pick Sports ID\" Code node\n// Mode: Run Once for Each Item\n// Input ($json): SportsCardsPro /api/products search response ({ products: [...] }).\n// Watch row:     via $('Keep Active').item.json\n// Output: { id } for the product lookup that follows.\n//\n// A cached scp_id on the watchlist row WINS (pins the exact card / parallel and avoids\n// mispricing the wrong variant). Otherwise take the first search match.\n// Tip: after a good run, copy the scp_id from the Deals sheet back into the watchlist\n// row so future runs price the exact card.\n\nconst w = $('Keep Active').item.json;\n\nconst cached = (w.scp_id && String(w.scp_id).trim()) ? String(w.scp_id).trim() : '';\n\nlet searchId = '';\nlet matched = '';\ntry {\n  const list = ($json && $json.products) ? $json.products : [];\n  if (list.length) {\n    searchId = String(list[0].id || '');\n    matched = String(list[0]['product-name'] || '');\n  }\n} catch (e) {\n  searchId = '';\n}\n\nreturn {\n  id: cached || searchId,\n  matched_name: cached ? '(cached scp_id)' : matched,\n};\n"
+      }
+    },
+    {
+      "id": "getSportsPrice",
+      "name": "Get Sports Price",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1340,
+        560
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "https://www.pricecharting.com/api/product",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpQueryAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "id",
+              "value": "={{ $json.id }}"
+            }
+          ]
+        },
+        "options": {
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 1500
+            }
+          }
+        }
+      },
+      "credentials": {
+        "httpQueryAuth": {
+          "id": "REPLACE_SCP_CRED",
+          "name": "SportsCardsPro API"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "normalizeSports",
+      "name": "Normalize Sports",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1560,
+        560
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Card Scout — \"Normalize Sports\" Code node\n// Mode: Run Once for Each Item\n// Input ($json): SportsCardsPro/PriceCharting /api/product response.\n// Watch row:     via $('Keep Active').item.json\n// Output: the SHARED shape Compute Deal consumes (prices in DOLLARS).\n//\n// SportsCardsPro prices are INTEGER PENNIES -> divide by 100.\n//   loose-price        = raw / ungraded\n//   manual-only-price  = PSA 10   (PriceCharting reuses video-game column names for grades)\n\nconst w = $('Keep Active').item.json;\nconst p = $json || {};\n\nconst cents = (v) =>\n  (v === null || v === undefined || v === '' || Number.isNaN(Number(v)))\n    ? null\n    : Number(v) / 100;\n\nreturn {\n  category: 'sports',\n  source: 'sportscardspro',\n  card_name: w.card_name,\n  set: w.set,\n  card_number: w.card_number,\n  target_price: w.target_price,\n  graded_arb_multiple: w.graded_arb_multiple,\n  raw_price: cents(p['loose-price']),\n  psa10_price: cents(p['manual-only-price']),\n  scp_id: p.id || w.scp_id || '',\n};\n"
+      }
+    },
+    {
+      "id": "computeDeal",
+      "name": "Compute Deal",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1800,
+        400
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Card Scout — \"Compute Deal\" Code node\n// Mode: Run Once for Each Item\n// Input ($json): the NORMALIZED shape emitted by Normalize Pokemon / Normalize Sports:\n//   { category, source, card_name, set, card_number, target_price,\n//     graded_arb_multiple, raw_price, psa10_price }  (prices already in DOLLARS)\n//\n// Source-agnostic: it never touches an API response, so adding a new marketplace = add a\n// new normalize node, nothing here changes.\n\nconst d = $json;\n\n// null/''/undefined must become NaN, NOT 0 — Number(null) === 0 would read a missing\n// price as $0 and falsely fire the dip rule.\nconst num = (v) => (v === null || v === undefined || v === '') ? NaN : Number(v);\n\nconst rawPrice   = num(d.raw_price);\nconst psa10Price = num(d.psa10_price);\nconst target     = num(d.target_price);\nconst multiple   = num(d.graded_arb_multiple) > 0 ? num(d.graded_arb_multiple) : 4;\n\n// Rule A — price dip below target\nconst belowTarget =\n  Number.isFinite(rawPrice) && Number.isFinite(target) && rawPrice <= target;\n\n// Rule B — raw -> graded (PSA 10) arbitrage\nconst ratioRaw =\n  Number.isFinite(rawPrice) && rawPrice > 0 && Number.isFinite(psa10Price)\n    ? psa10Price / rawPrice\n    : null;\nconst gradedArb = ratioRaw !== null && ratioRaw >= multiple;\n\nconst isDeal = belowTarget || gradedArb;\n\nlet dealType = 'NONE';\nif (belowTarget && gradedArb) dealType = 'DIP+ARB';\nelse if (belowTarget) dealType = 'PRICE_DIP';\nelse if (gradedArb) dealType = 'GRADING_ARB';\n\nconst cardLabel = [d.card_name, d.set, d.card_number].filter(Boolean).join(' ');\n\nconst discountPct =\n  belowTarget && Number.isFinite(target) && target > 0\n    ? Math.round((1 - rawPrice / target) * 100)\n    : '';\n\nconst detectedAt = new Date().toISOString();\nconst detectedDate = detectedAt.slice(0, 10);\n\nconst sourceUrl =\n  'https://www.ebay.com/sch/i.html?_nkw=' + encodeURIComponent(cardLabel);\n\n// Dedupe key: same card + same day + same deal type => one row (append-or-update)\nconst dedupeKey = [cardLabel, detectedDate, dealType].join('|');\n\nreturn {\n  is_deal: isDeal,\n  deal_type: dealType,\n  category: d.category || '',\n  source: d.source || '',\n  card_label: cardLabel,\n  raw_price: Number.isFinite(rawPrice) ? Number(rawPrice.toFixed(2)) : '',\n  psa10_price: Number.isFinite(psa10Price) ? Number(psa10Price.toFixed(2)) : '',\n  ratio: ratioRaw !== null ? Number(ratioRaw.toFixed(2)) : '',\n  target_price: Number.isFinite(target) ? target : '',\n  discount_pct: discountPct,\n  source_url: sourceUrl,\n  detected_at: detectedAt,\n  dedupe_key: dedupeKey,\n};\n"
+      }
+    },
+    {
+      "id": "isDeal",
+      "name": "Is Deal?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2020,
+        400
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "is-deal-true",
+              "leftValue": "={{ $json.is_deal }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "draftOffer",
+      "name": "Draft Offer (Claude)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2240,
+        320
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.anthropic.com/v1/messages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "anthropic-version",
+              "value": "2023-06-01"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model: 'claude-haiku-4-5', max_tokens: 300, system: 'You write short, polite, friendly buyer-offer messages to card sellers on eBay or TCGPlayer. 2 to 4 sentences. Courteous, no pressure, plain text, no emojis.', messages: [ { role: 'user', content: 'Draft a polite buyer offer for this ' + ($json.category || 'trading') + ' card. Card: ' + $json.card_label + '. Current raw market price: $' + $json.raw_price + '. My target offer: $' + $json.target_price + '. Deal type: ' + $json.deal_type + '. Keep it under 60 words, plain text only.' } ] }) }}",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_CLAUDE_CRED",
+          "name": "Anthropic API"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "buildRow",
+      "name": "Build Deal Row",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2460,
+        320
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Card Scout — \"Build Deal Row\" Code node\n// Mode: Run Once for Each Item\n// Input ($json): Anthropic /v1/messages response (or an error item if Claude failed).\n// Deal fields:   via $('Compute Deal').item.json\n//\n// Assembles the row appended to the \"Deals\" tab. If Claude failed/returned nothing,\n// falls back to a templated offer (the message is only a draft the human reviews).\n\nconst d = $('Compute Deal').item.json;\n\nlet offer = '';\ntry {\n  if ($json && $json.content && $json.content[0] && $json.content[0].text) {\n    offer = String($json.content[0].text).trim();\n  }\n} catch (e) {\n  offer = '';\n}\n\nif (!offer) {\n  offer =\n    \"Hi! I'm interested in your \" + d.card_label +\n    '. Would you consider $' + d.target_price +\n    '? Happy to pay right away. Thanks for considering!';\n}\n\nreturn {\n  detected_at: d.detected_at,\n  category: d.category,\n  card: d.card_label,\n  deal_type: d.deal_type,\n  raw_price: d.raw_price,\n  psa10_price: d.psa10_price,\n  ratio: d.ratio,\n  target_price: d.target_price,\n  discount_pct: d.discount_pct,\n  source: d.source,\n  source_url: d.source_url,\n  offer_message: offer,\n  status: 'PENDING_APPROVAL',\n  dedupe_key: d.dedupe_key,\n};\n"
+      }
+    },
+    {
+      "id": "logDeal",
+      "name": "Log to Deals Sheet",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        2680,
+        320
+      ],
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_YOUR_GOOGLE_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Deals",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "matchingColumns": [
+            "dedupe_key"
+          ],
+          "value": {},
+          "schema": []
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "REPLACE_GSHEET_CRED",
+          "name": "Google Sheets account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "Read Watchlist",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Watchlist": {
+      "main": [
+        [
+          {
+            "node": "Keep Active",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Keep Active": {
+      "main": [
+        [
+          {
+            "node": "Route by Category",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route by Category": {
+      "main": [
+        [
+          {
+            "node": "Get Pokemon Price",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Search Sports Card",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Pokemon Price": {
+      "main": [
+        [
+          {
+            "node": "Normalize Pokemon",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Pokemon": {
+      "main": [
+        [
+          {
+            "node": "Compute Deal",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Search Sports Card": {
+      "main": [
+        [
+          {
+            "node": "Pick Sports ID",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pick Sports ID": {
+      "main": [
+        [
+          {
+            "node": "Get Sports Price",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Sports Price": {
+      "main": [
+        [
+          {
+            "node": "Normalize Sports",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Sports": {
+      "main": [
+        [
+          {
+            "node": "Compute Deal",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compute Deal": {
+      "main": [
+        [
+          {
+            "node": "Is Deal?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Deal?": {
+      "main": [
+        [
+          {
+            "node": "Draft Offer (Claude)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Draft Offer (Claude)": {
+      "main": [
+        [
+          {
+            "node": "Build Deal Row",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Deal Row": {
+      "main": [
+        [
+          {
+            "node": "Log to Deals Sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}

@@ -1,0 +1,7 @@
+active,category,card_name,set,card_number,ppt_card_id,scp_id,variant,condition,target_price,graded_arb_multiple,currency,notes
+TRUE,pokemon,Charizard ex,Obsidian Flames,223/197,,,Special Illustration Rare,NM,300,4,USD,alt art only
+TRUE,pokemon,Umbreon VMAX,Evolving Skies,215/203,,,Alt Art,NM,450,4,USD,moonbreon
+TRUE,pokemon,Pikachu,Base Set,58/102,,,Normal,NM,25,5,USD,vintage - raise multiple
+TRUE,sports,Michael Jordan,1986 Fleer,57,,,Base,NM,200,5,USD,paste scp_id after first run to pin exact card
+TRUE,sports,Ja Morant,2019 Prizm,249,,,Base,NM,40,4,USD,rookie
+FALSE,sports,Tom Brady,2000 Bowman,236,,,Base,NM,900,6,USD,paused example - vintage RC high risk

@@ -1,0 +1,10 @@
+node_modules/
+.DS_Store
+
+# never commit real keys / secrets
+.env
+.env.*
+*.local
+secrets*
+*.key
+*.token

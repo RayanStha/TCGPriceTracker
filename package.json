@@ -1,0 +1,14 @@
+{
+  "name": "card-scout",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Personal n8n card-flip scout for Pokemon + sports cards. Watches prices, flags dips + raw->graded arbitrage, drafts a buyer offer with Claude, logs to a Google Sheet for human approval. Never buys, never sends.",
+  "scripts": {
+    "build": "node src/build-workflow.mjs",
+    "test": "node src/test-logic.mjs",
+    "probe:pokemon": "node test-ppt-api.mjs",
+    "probe:sports": "node test-scp-api.mjs"
+  },
+  "license": "MIT"
+}
